@@ -109,8 +109,8 @@ const server = http.createServer(app);
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 const TEST_EMAIL = `mw_test_${Date.now()}@example.com`;
-const TEST_PASS  = 'SuperSecure123!';
-const TEST_NAME  = 'MW Tester';
+const TEST_PASS = 'SuperSecure123!';
+const TEST_NAME = 'MW Tester';
 
 let validCookieStr = null;
 let userId = null;
@@ -173,18 +173,32 @@ try {
   });
 
   // ── Test 4 (NEW): Malformed non-empty token ───────────────────────────────
-  // A cookie value that is non-empty but not a valid 64-char hex token (e.g. a
-  // short or structurally different string) must be rejected immediately.
-  // requireAuth's first guard (`rawToken.trim() === ''`) does not catch this,
-  // so it reaches the SHA-256 path and then the DB findUnique — which returns
-  // null — triggering clearAndReject(). The cookie must be cleared.
-  await test('Malformed non-empty token → 401, no session found, cookie cleared', async () => {
-    const res = await request(server, 'GET', '/api/v1/auth/me', {
-      cookie: 'hackos_session=not-a-valid-hex-token!!',
-    });
-    assert(res.status === 401, `Expected 401, got ${res.status}`);
-    assert(res.body?.error?.code === 'UNAUTHENTICATED', 'Expected UNAUTHENTICATED');
-    assert(isCookieCleared(res.headers), 'Cookie should be cleared for malformed token');
+  // Missing cookie → 401, cookie defensively cleared.
+  //Malformed token → 401, zero DB lookups, cookie cleared.
+  await test('Malformed token → 401, zero DB lookups, cookie cleared', async () => {
+    const original = prisma.session.findUnique.bind(prisma.session);
+    let dbCalls = 0;
+
+    prisma.session.findUnique = (...args) => {
+      dbCalls++;
+      return original(...args);
+    };
+
+    try {
+      const res = await request(server, 'GET', '/api/v1/auth/me', {
+        cookie: 'hackos_session=not-a-valid-hex-token!!',
+      });
+
+      assert(res.status === 401, `Expected 401, got ${res.status}`);
+      assert(
+        res.body?.error?.code === 'UNAUTHENTICATED',
+        'Expected UNAUTHENTICATED'
+      );
+      assert(isCookieCleared(res.headers), 'Cookie should be cleared');
+      assert(dbCalls === 0, `Malformed token must not query the database (got ${dbCalls})`);
+    } finally {
+      prisma.session.findUnique = original;
+    }
   });
 
   // ── Test 3: Valid session ─────────────────────────────────────────────────

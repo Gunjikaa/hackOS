@@ -3,7 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/db.js';
 import { SESSION_COOKIE_NAME, getClearCookieOptions } from '../modules/auth/auth.service.js';
 
-// Extend Express Request type via declaration merging so req.user is typed globally
+// Extend Express Request type via declaration merging so req.user and req.sessionId are typed globally
 declare global {
   namespace Express {
     interface Request {
@@ -12,6 +12,7 @@ declare global {
         email: string;
         displayName: string;
       };
+      sessionId?: string;
     }
   }
 }
@@ -124,12 +125,13 @@ export async function requireAuth(
     return;
   }
 
-  // 7. Attach safe user info to request — no password hash, no token, no session ID
+  // 7. Attach safe user info and sessionId to request — never attach raw token or tokenHash
   req.user = {
     id: session.user.id,
     email: session.user.email,
     displayName: session.user.profile?.displayName ?? '',
   };
+  req.sessionId = session.id;
 
   next();
 }

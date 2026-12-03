@@ -1,6 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
+import { AppError } from '../../middleware/errorHandler.js';
 import { loginSchema, registerSchema } from './auth.schema.js';
-import { loginUser, registerUser, SESSION_COOKIE_NAME, getSessionCookieOptions } from './auth.service.js';
+import {
+  loginUser,
+  registerUser,
+  revokeSession,
+  SESSION_COOKIE_NAME,
+  getSessionCookieOptions,
+  getClearCookieOptions,
+} from './auth.service.js';
 
 export async function registerController(
   req: Request,
@@ -40,6 +48,35 @@ export async function loginController(
     // Return safe user fields only
     res.status(200).json({
       data: user,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function logoutController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    // Clear browser cookie even if revocation fails
+    res.clearCookie(SESSION_COOKIE_NAME, getClearCookieOptions());
+
+    if (!req.user || !req.sessionId) {
+      throw new AppError({
+        code: 'UNAUTHENTICATED',
+        statusCode: 401,
+        message: 'Authentication required.',
+      });
+    }
+
+    await revokeSession(req.sessionId, req.user.id);
+
+    res.status(200).json({
+      data: {
+        message: 'Logged out successfully.',
+      },
     });
   } catch (error) {
     next(error);

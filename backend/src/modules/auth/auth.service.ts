@@ -155,3 +155,16 @@ export async function loginUser(input: LoginInput): Promise<LoginResult> {
     },
   };
 }
+
+export async function revokeSession(sessionId: string, userId: string): Promise<void> {
+  await prisma.session.updateMany({
+    where: {
+      id: sessionId,
+      userId,
+      revokedAt: null,
+    },
+    data: {
+      revokedAt: new Date(),
+    },
+  });
+}
