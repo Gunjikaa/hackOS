@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
-import { EventMemberStatus, EventRole, Prisma } from '@prisma/client';
+import { EventMemberStatus, EventRole, EventStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/db.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { recordAuditLog } from '../audit/audit.service.js';
 import {
   CreateEventInput,
   CreatedEventResult,
+  ListPublicEventsQuery,
+  PublicEventListResult,
   SLUG_REGEX,
 } from './events.schema.js';
 
@@ -117,6 +119,8 @@ export async function createEvent(
         slug: event.slug,
         description: event.description,
         timezone: event.timezone,
+        status: event.status,
+        publishedAt: event.publishedAt,
         createdAt: event.createdAt,
         updatedAt: event.updatedAt,
         membership: {
@@ -136,4 +140,53 @@ export async function createEvent(
     }
     throw error;
   }
+}
+
+export async function listPublicEvents(
+  query: ListPublicEventsQuery
+): Promise<PublicEventListResult> {
+  const { page, limit, search } = query;
+  const skip = (page - 1) * limit;
+
+  const where: Prisma.EventWhereInput = {
+    status: EventStatus.PUBLISHED,
+    ...(search
+      ? {
+          name: {
+            contains: search,
+            mode: 'insensitive',
+          },
+        }
+      : {}),
+  };
+
+  const [items, total] = await prisma.$transaction([
+    prisma.event.findMany({
+      where,
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        timezone: true,
+        status: true,
+        publishedAt: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip,
+      take: limit,
+    }),
+    prisma.event.count({ where }),
+  ]);
+
+  return {
+    items,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / limit),
+    },
+  };
 }

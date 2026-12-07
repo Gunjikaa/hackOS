@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EventMemberStatus, EventRole } from '@prisma/client';
+import { EventMemberStatus, EventRole, EventStatus } from '@prisma/client';
 
 export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -56,11 +56,56 @@ export interface CreatedEventResult {
   slug: string;
   description: string | null;
   timezone: string;
+  status: EventStatus;
+  publishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   membership: {
     id: string;
     role: EventRole;
     status: EventMemberStatus;
+  };
+}
+
+export const listPublicEventsQuerySchema = z.object({
+  page: z.coerce
+    .number()
+    .int('Page must be an integer')
+    .min(1, 'Page must be at least 1')
+    .default(1),
+  limit: z.coerce
+    .number()
+    .int('Limit must be an integer')
+    .min(1, 'Limit must be at least 1')
+    .max(50, 'Limit cannot exceed 50')
+    .default(20),
+  search: z
+    .string()
+    .trim()
+    .max(100, 'Search query cannot exceed 100 characters')
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+});
+
+export type ListPublicEventsQuery = z.infer<typeof listPublicEventsQuerySchema>;
+
+export interface PublicEventSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  timezone: string;
+  status: EventStatus;
+  publishedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface PublicEventListResult {
+  items: PublicEventSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
   };
 }

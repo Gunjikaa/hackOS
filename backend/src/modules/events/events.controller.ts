@@ -1,7 +1,25 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '../../middleware/errorHandler.js';
-import { createEventSchema } from './events.schema.js';
-import { createEvent } from './events.service.js';
+import { createEventSchema, listPublicEventsQuerySchema } from './events.schema.js';
+import { createEvent, listPublicEvents } from './events.service.js';
+
+export async function listPublicEventsController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const validatedQuery = listPublicEventsQuerySchema.parse(req.query);
+    const result = await listPublicEvents(validatedQuery);
+
+    res.status(200).json({
+      data: result.items,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function createEventController(
   req: Request,
