@@ -17,6 +17,63 @@ declare global {
   }
 }
 
+type SessionLookupResult =
+  | { status: 'missing_or_malformed' }
+  | { status: 'invalid' }
+  | {
+      status: 'valid';
+      sessionId: string;
+      user: { id: string; email: string; displayName: string };
+    };
+
+async function resolveSession(req: Request): Promise<SessionLookupResult> {
+  const rawToken: unknown = req.cookies?.[SESSION_COOKIE_NAME];
+
+  if (typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken)) {
+    return { status: 'missing_or_malformed' };
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+  const session = await prisma.session.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      revokedAt: true,
+      expiresAt: true,
+      user: {
+        select: {
+          id: true,
+          email: true,
+          disabledAt: true,
+          profile: {
+            select: { displayName: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (
+    !session ||
+    session.revokedAt !== null ||
+    session.expiresAt <= new Date() ||
+    session.user.disabledAt !== null
+  ) {
+    return { status: 'invalid' };
+  }
+
+  return {
+    status: 'valid',
+    sessionId: session.id,
+    user: {
+      id: session.user.id,
+      email: session.user.email,
+      displayName: session.user.profile?.displayName ?? '',
+    },
+  };
+}
+
 /**
  * requireAuth — Session authentication middleware.
  *
@@ -36,102 +93,54 @@ export async function requireAuth(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  const rawToken: unknown = req.cookies?.[SESSION_COOKIE_NAME];
-
-  // 1. Missing or malformed cookie — reject immediately (no DB lookup)
-  if (
-    typeof rawToken !== 'string' ||
-    !/^[a-f0-9]{64}$/i.test(rawToken)
-  ) {
-    res.clearCookie(SESSION_COOKIE_NAME, getClearCookieOptions());
-    res.status(401).json({
-      error: {
-        code: 'UNAUTHENTICATED',
-        message: 'Authentication required.',
-      },
-    });
-    return;
-  }
-
-  // 2. Hash the raw token with SHA-256 (never log or expose the raw token)
-  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-
-  let session: {
-    id: string;
-    revokedAt: Date | null;
-    expiresAt: Date;
-    user: {
-      id: string;
-      email: string;
-      disabledAt: Date | null;
-      profile: { displayName: string } | null;
-    };
-  } | null;
-
+  let result: SessionLookupResult;
   try {
-    session = await prisma.session.findUnique({
-      where: { tokenHash },
-      select: {
-        id: true,
-        revokedAt: true,
-        expiresAt: true,
-        user: {
-          select: {
-            id: true,
-            email: true,
-            disabledAt: true,
-            profile: {
-              select: { displayName: true },
-            },
-          },
-        },
-      },
-    });
+    result = await resolveSession(req);
   } catch (err) {
     // DB failure — propagate to global error handler; never convert to 401
     next(err);
     return;
   }
 
-  // Helper: clear cookie and return 401
-  const clearAndReject = (): void => {
+  if (result.status !== 'valid') {
     res.clearCookie(SESSION_COOKIE_NAME, getClearCookieOptions());
     res.status(401).json({
       error: { code: 'UNAUTHENTICATED', message: 'Authentication required.' },
     });
-  };
-
-  // 3. Session not found in DB
-  if (!session) {
-    clearAndReject();
     return;
   }
 
-  // 4. Session explicitly revoked
-  if (session.revokedAt !== null) {
-    clearAndReject();
+  // Attach safe user info and sessionId to request — never attach raw token or tokenHash
+  req.user = result.user;
+  req.sessionId = result.sessionId;
+
+  next();
+}
+
+/**
+ * optionalAuth — Populates req.user and req.sessionId when a valid session cookie
+ * is present, but proceeds anonymously without returning 401 when absent or invalid.
+ * Propagates database errors to the global error handler.
+ */
+export async function optionalAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  let result: SessionLookupResult;
+  try {
+    result = await resolveSession(req);
+  } catch (err) {
+    next(err);
     return;
   }
 
-  // 5. Session expired
-  if (session.expiresAt <= new Date()) {
-    clearAndReject();
-    return;
+  if (result.status === 'invalid') {
+    res.clearCookie(SESSION_COOKIE_NAME, getClearCookieOptions());
+  } else if (result.status === 'valid') {
+    req.user = result.user;
+    req.sessionId = result.sessionId;
   }
-
-  // 6. User account is disabled
-  if (session.user.disabledAt !== null) {
-    clearAndReject();
-    return;
-  }
-
-  // 7. Attach safe user info and sessionId to request — never attach raw token or tokenHash
-  req.user = {
-    id: session.user.id,
-    email: session.user.email,
-    displayName: session.user.profile?.displayName ?? '',
-  };
-  req.sessionId = session.id;
 
   next();
 }

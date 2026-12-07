@@ -6,9 +6,11 @@ import { recordAuditLog } from '../audit/audit.service.js';
 import {
   CreateEventInput,
   CreatedEventResult,
+  EventDetailResult,
   ListPublicEventsQuery,
   PublicEventListResult,
   SLUG_REGEX,
+  UpdateEventInput,
 } from './events.schema.js';
 
 function slugifyEventName(name: string): string {
@@ -189,4 +191,239 @@ export async function listPublicEvents(
       totalPages: total === 0 ? 0 : Math.ceil(total / limit),
     },
   };
+}
+
+export async function getEventDetails(
+  eventId: string,
+  viewerUserId?: string
+): Promise<EventDetailResult> {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      description: true,
+      timezone: true,
+      status: true,
+      publishedAt: true,
+      createdAt: true,
+      updatedAt: true,
+      ...(viewerUserId
+        ? {
+            members: {
+              where: {
+                userId: viewerUserId,
+                status: EventMemberStatus.ACTIVE,
+              },
+              select: {
+                id: true,
+                role: true,
+                status: true,
+              },
+              take: 1,
+            },
+          }
+        : {}),
+    },
+  });
+
+  if (!event) {
+    throw new AppError({
+      code: 'NOT_FOUND',
+      statusCode: 404,
+      message: 'Event not found.',
+    });
+  }
+
+  const activeMember = 'members' in event ? event.members[0] : undefined;
+
+  // Non-public events (DRAFT, ARCHIVED) are hidden from everyone except active members
+  if (event.status !== EventStatus.PUBLISHED && !activeMember) {
+    throw new AppError({
+      code: 'NOT_FOUND',
+      statusCode: 404,
+      message: 'Event not found.',
+    });
+  }
+
+  return {
+    id: event.id,
+    name: event.name,
+    slug: event.slug,
+    description: event.description,
+    timezone: event.timezone,
+    status: event.status,
+    publishedAt: event.publishedAt,
+    createdAt: event.createdAt,
+    updatedAt: event.updatedAt,
+    ...(activeMember ? { membership: activeMember } : {}),
+  };
+}
+
+export async function updateEvent(
+  eventId: string,
+  actorUserId: string,
+  input: UpdateEventInput
+): Promise<EventDetailResult> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existing = await tx.event.findUnique({
+        where: { id: eventId },
+        select: { id: true, slug: true },
+      });
+
+      if (!existing) {
+        throw new AppError({
+          code: 'NOT_FOUND',
+          statusCode: 404,
+          message: 'Event not found.',
+        });
+      }
+
+      if (input.slug !== undefined && input.slug !== existing.slug) {
+        const slugTaken = await tx.event.findUnique({
+          where: { slug: input.slug },
+          select: { id: true },
+        });
+        if (slugTaken) {
+          throw new AppError({
+            code: 'CONFLICT',
+            statusCode: 409,
+            message: 'An event with this slug already exists.',
+          });
+        }
+      }
+
+      const data: Prisma.EventUpdateInput = {};
+      const updatedFields: string[] = [];
+
+      if (input.name !== undefined) {
+        data.name = input.name;
+        updatedFields.push('name');
+      }
+      if (input.slug !== undefined) {
+        data.slug = input.slug;
+        updatedFields.push('slug');
+      }
+      if (input.description !== undefined) {
+        data.description = input.description;
+        updatedFields.push('description');
+      }
+      if (input.timezone !== undefined) {
+        data.timezone = input.timezone;
+        updatedFields.push('timezone');
+      }
+
+      const updated = await tx.event.update({
+        where: { id: eventId },
+        data,
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          description: true,
+          timezone: true,
+          status: true,
+          publishedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      await recordAuditLog(tx, {
+        eventId: updated.id,
+        actorUserId,
+        action: 'EVENT_UPDATED',
+        entityType: 'Event',
+        entityId: updated.id,
+        metadata: {
+          eventSlug: updated.slug,
+          eventName: updated.name,
+          updatedFields,
+        },
+      });
+
+      return updated;
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new AppError({
+        code: 'CONFLICT',
+        statusCode: 409,
+        message: 'An event with this slug already exists.',
+      });
+    }
+    throw error;
+  }
+}
+
+export async function publishEvent(
+  eventId: string,
+  actorUserId: string
+): Promise<EventDetailResult> {
+  return await prisma.$transaction(async (tx) => {
+    const now = new Date();
+
+    const result = await tx.event.updateMany({
+      where: {
+        id: eventId,
+        status: EventStatus.DRAFT,
+      },
+      data: {
+        status: EventStatus.PUBLISHED,
+        publishedAt: now,
+      },
+    });
+
+    const event = await tx.event.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        description: true,
+        timezone: true,
+        status: true,
+        publishedAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!event) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        message: 'Event not found.',
+      });
+    }
+
+    if (result.count === 0) {
+      if (event.status === EventStatus.ARCHIVED) {
+        throw new AppError({
+          code: 'CONFLICT',
+          statusCode: 409,
+          message: 'Archived events cannot be published.',
+        });
+      }
+      // Already PUBLISHED — return idempotently without overwriting publishedAt
+      return event;
+    }
+
+    await recordAuditLog(tx, {
+      eventId: event.id,
+      actorUserId,
+      action: 'EVENT_PUBLISHED',
+      entityType: 'Event',
+      entityId: event.id,
+      metadata: {
+        eventSlug: event.slug,
+        eventName: event.name,
+        publishedAt: event.publishedAt?.toISOString() ?? now.toISOString(),
+      },
+    });
+
+    return event;
+  });
 }

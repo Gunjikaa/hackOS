@@ -109,3 +109,72 @@ export interface PublicEventListResult {
     totalPages: number;
   };
 }
+
+export const eventIdParamSchema = z.object({
+  eventId: z.string().uuid('Invalid event ID'),
+});
+
+export const updateEventSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(3, 'Event name must be at least 3 characters')
+      .max(120, 'Event name cannot exceed 120 characters')
+      .optional(),
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .pipe(
+        z
+          .string()
+          .min(3, 'Slug must be at least 3 characters')
+          .max(80, 'Slug cannot exceed 80 characters')
+          .regex(
+            SLUG_REGEX,
+            'Slug must contain only lowercase letters, numbers, and single hyphens'
+          )
+      )
+      .optional(),
+    description: z
+      .string()
+      .trim()
+      .max(5000, 'Description cannot exceed 5000 characters')
+      .nullable()
+      .optional(),
+    timezone: z
+      .string()
+      .trim()
+      .min(1, 'Timezone cannot be empty')
+      .max(64, 'Timezone cannot exceed 64 characters')
+      .refine(isValidIanaTimeZone, 'Invalid IANA timezone')
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.slug !== undefined ||
+      data.description !== undefined ||
+      data.timezone !== undefined,
+    { message: 'At least one field must be provided for update' }
+  );
+
+export type UpdateEventInput = z.infer<typeof updateEventSchema>;
+
+export interface EventDetailResult {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  timezone: string;
+  status: EventStatus;
+  publishedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  membership?: {
+    id: string;
+    role: EventRole;
+    status: EventMemberStatus;
+  };
+}
