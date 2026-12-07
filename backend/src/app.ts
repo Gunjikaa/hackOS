@@ -8,6 +8,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
+import { registrationsRouter } from './modules/registrations/registrations.routes.js';
 
 export function createApp(): Express {
   const app = express();
@@ -38,6 +39,7 @@ export function createApp(): Express {
   apiV1Router.use('/', healthRouter);
   apiV1Router.use('/auth', authRouter);
   apiV1Router.use('/events', eventsRouter);
+  apiV1Router.use('/registrations', registrationsRouter);
 
   app.use('/api/v1', apiV1Router);
 

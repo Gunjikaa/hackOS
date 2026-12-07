@@ -9,6 +9,8 @@ import {
   publishEventController,
   updateEventController,
 } from './events.controller.js';
+import { listEventMembersController } from '../registrations/registrations.controller.js';
+import { eventRegistrationsRouter } from '../registrations/registrations.routes.js';
 
 export const eventsRouter = Router();
 
@@ -27,3 +29,10 @@ eventsRouter.post(
   requireEventRole([EventRole.ORGANIZER]),
   publishEventController
 );
+eventsRouter.get(
+  '/:eventId/members',
+  requireAuth,
+  requireEventRole([EventRole.ORGANIZER]),
+  listEventMembersController
+);
+eventsRouter.use('/:eventId/registrations', eventRegistrationsRouter);

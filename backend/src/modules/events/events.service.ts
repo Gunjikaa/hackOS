@@ -76,7 +76,7 @@ export async function createEvent(
   actorUserId: string,
   input: CreateEventInput
 ): Promise<CreatedEventResult> {
-  const { name, slug: explicitSlug, description, timezone } = input;
+  const { name, slug: explicitSlug, description, timezone, approvalMode } = input;
 
   try {
     return await prisma.$transaction(async (tx) => {
@@ -89,6 +89,7 @@ export async function createEvent(
           slug,
           description: description ?? null,
           timezone,
+          approvalMode,
         },
       });
 
@@ -111,6 +112,7 @@ export async function createEvent(
           eventSlug: event.slug,
           eventName: event.name,
           timezone: event.timezone,
+          approvalMode: event.approvalMode,
         },
       });
 
@@ -122,6 +124,7 @@ export async function createEvent(
         description: event.description,
         timezone: event.timezone,
         status: event.status,
+        approvalMode: event.approvalMode,
         publishedAt: event.publishedAt,
         createdAt: event.createdAt,
         updatedAt: event.updatedAt,
@@ -206,6 +209,7 @@ export async function getEventDetails(
       description: true,
       timezone: true,
       status: true,
+      approvalMode: true,
       publishedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -254,6 +258,7 @@ export async function getEventDetails(
     description: event.description,
     timezone: event.timezone,
     status: event.status,
+    approvalMode: event.approvalMode,
     publishedAt: event.publishedAt,
     createdAt: event.createdAt,
     updatedAt: event.updatedAt,
@@ -314,6 +319,10 @@ export async function updateEvent(
         data.timezone = input.timezone;
         updatedFields.push('timezone');
       }
+      if (input.approvalMode !== undefined) {
+        data.approvalMode = input.approvalMode;
+        updatedFields.push('approvalMode');
+      }
 
       const updated = await tx.event.update({
         where: { id: eventId },
@@ -325,6 +334,7 @@ export async function updateEvent(
           description: true,
           timezone: true,
           status: true,
+          approvalMode: true,
           publishedAt: true,
           createdAt: true,
           updatedAt: true,
@@ -385,6 +395,7 @@ export async function publishEvent(
         description: true,
         timezone: true,
         status: true,
+        approvalMode: true,
         publishedAt: true,
         createdAt: true,
         updatedAt: true,

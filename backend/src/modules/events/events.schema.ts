@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { EventMemberStatus, EventRole, EventStatus } from '@prisma/client';
+import {
+  EventApprovalMode,
+  EventMemberStatus,
+  EventRole,
+  EventStatus,
+} from '@prisma/client';
 
 export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -45,6 +50,9 @@ export const createEventSchema = z.object({
     .max(64, 'Timezone cannot exceed 64 characters')
     .refine(isValidIanaTimeZone, 'Invalid IANA timezone')
     .default('UTC'),
+  approvalMode: z
+    .nativeEnum(EventApprovalMode)
+    .default(EventApprovalMode.AUTO),
 });
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;
@@ -57,6 +65,7 @@ export interface CreatedEventResult {
   description: string | null;
   timezone: string;
   status: EventStatus;
+  approvalMode: EventApprovalMode;
   publishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -150,13 +159,15 @@ export const updateEventSchema = z
       .max(64, 'Timezone cannot exceed 64 characters')
       .refine(isValidIanaTimeZone, 'Invalid IANA timezone')
       .optional(),
+    approvalMode: z.nativeEnum(EventApprovalMode).optional(),
   })
   .refine(
     (data) =>
       data.name !== undefined ||
       data.slug !== undefined ||
       data.description !== undefined ||
-      data.timezone !== undefined,
+      data.timezone !== undefined ||
+      data.approvalMode !== undefined,
     { message: 'At least one field must be provided for update' }
   );
 
@@ -169,6 +180,7 @@ export interface EventDetailResult {
   description: string | null;
   timezone: string;
   status: EventStatus;
+  approvalMode: EventApprovalMode;
   publishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
